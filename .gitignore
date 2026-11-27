@@ -68,3 +68,9 @@ dist
 .env
 .env.*
 !.env.example
+
+# Local SQLite databases
+data/
+*.sqlite
+*.sqlite-*
+*.db
