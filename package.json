@@ -1,0 +1,37 @@
+{
+  "type": "module",
+  "private": true,
+  "name": "ediltrack-backend",
+  "version": "1.0.0",
+  "description": "This project was bootstrapped with Fastify-CLI.",
+  "directories": {
+    "test": "test"
+  },
+  "scripts": {
+    "test": "node scripts/test.mjs",
+    "clean": "node scripts/clean.mjs",
+    "build": "node scripts/build.mjs",
+    "build:ts": "node scripts/build.mjs",
+    "start": "fastify start -o -l info dist/app.js",
+    "watch:ts": "tsc -w",
+    "dev": "node --watch-path=src node_modules/fastify-cli/cli.js start -o -l info src/app.ts"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "engines": {
+    "node": ">=26"
+  },
+  "dependencies": {
+    "@fastify/autoload": "^6.0.0",
+    "@fastify/sensible": "^6.0.0",
+    "fastify": "^5.0.0",
+    "fastify-cli": "^8.0.3",
+    "fastify-plugin": "^6.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.0.0",
+    "fastify-tsconfig": "^3.0.0",
+    "typescript": "~6.0.2"
+  }
+}
