@@ -15,7 +15,15 @@ Backend per la gestione di cantieri, operai e rapportini giornalieri, realizzato
 npm install
 ```
 
-2. Avvia il server in modalità sviluppo (con hot-reload su `src/`):
+2. Configura le variabili d'ambiente copiando [`.env.example`](./.env.example) in `.env`:
+
+```bash
+cp .env.example .env
+```
+
+Compila almeno `SUPERADMIN_USERNAME` e `SUPERADMIN_PASSWORD` (e opzionalmente `SUPERADMIN_NAME`) per inizializzare l'unico utente `superadmin` al primo avvio.
+
+3. Avvia il server in modalità sviluppo (con hot-reload su `src/`):
 
 ```bash
 npm run dev
@@ -23,22 +31,25 @@ npm run dev
 
 Il server sarà disponibile su [http://localhost:3000](http://localhost:3000).
 
+> Dopo il primo avvio, il `superadmin` viene salvato nel database e le variabili `SUPERADMIN_*` vengono rimosse da `process.env` in memoria; rimuovile anche dal file `.env` (ai riavvii successivi, se ancora presenti, vengono ignorate con un messaggio di warning nei log).
+
 ### Altri comandi disponibili
 
 | Comando | Descrizione |
 | --- | --- |
-| `npm run dev` | Avvia l'app in modalità sviluppo (`src/app.ts`) |
+| `npm run dev` | Avvia l'app in modalità sviluppo (`src/app.ts`) caricando `.env` via `--env-file-if-exists=.env` |
 | `npm run build` | Compila TypeScript nella cartella `dist/` |
-| `npm start` | Avvia l'app in produzione da `dist/app.js` (eseguire prima `npm run build`) |
-| `npm test` | Esegue la suite di test |
+| `npm start` | Avvia l'app in produzione da `dist/app.js` caricando `.env` (eseguire prima `npm run build`) |
+| `npm test` | Esegue typecheck e suite di test |
 | `npm run clean` | Rimuove i file generati dalla build |
 
-### Configurazione database
+### Configurazione database e bootstrap
 
-All'avvio, il plugin SQLite ([`src/plugins/sqlite.ts`](./src/plugins/sqlite.ts)) inizializza automaticamente il database e crea le tabelle se non esistono.
+All'avvio, il plugin SQLite ([`src/plugins/sqlite.ts`](./src/plugins/sqlite.ts)) inizializza automaticamente il database, crea le tabelle se non esistono ed esegue il bootstrap del `superadmin` ([`src/lib/bootstrap.ts`](./src/lib/bootstrap.ts)):
 
 - Percorso predefinito: `data/ediltrack.sqlite`
 - Variabile d'ambiente opzionale: `SQLITE_DB_FILE` per specificare un percorso personalizzato (oppure `:memory:`).
+- Se nel database non è presente alcun `superadmin` e mancano `SUPERADMIN_USERNAME` o `SUPERADMIN_PASSWORD`, l'avvio fallisce con un errore esplicito.
 
 ---
 
@@ -50,9 +61,9 @@ All'avvio, il plugin SQLite ([`src/plugins/sqlite.ts`](./src/plugins/sqlite.ts))
 flowchart LR
     CANTIERE["<b>CANTIERE</b><br/><u>id_cantiere</u><br/>nome_cantiere<br/>is_active (bool)"]
     RAPPORTINO{"<b>RAPPORTINO</b><br/><u>id_cantiere</u>, <u>id_operaio</u>, <u>data (date)</u><br/>n_ore<br/>descrizione_materiale_utilizzato (opt)"}
-    OPERAIO["<b>OPERAIO</b><br/><u>id_utente</u><br/>is_admin (bool)"]
-    UTENTE{"<b>UTENTE</b><br/><u>id_utente</u><br/>nome_utente<br/>username, password"}
-    ADMIN["<b>ADMIN</b><br/><u>id_utente</u><br/>is_admin (bool)"]
+    OPERAIO["<b>OPERAIO</b><br/><u>id_utente</u><br/>ruolo = 'operaio'"]
+    UTENTE{"<b>UTENTE</b><br/><u>id_utente</u><br/>nome_utente<br/>username, password<br/>ruolo, is_active"}
+    ADMIN["<b>ADMIN / SUPERADMIN</b><br/><u>id_utente</u><br/>ruolo IN ('admin', 'superadmin')"]
 
     CANTIERE ---|"(1,N)"| RAPPORTINO
     RAPPORTINO ---|"(1,N)"| OPERAIO
@@ -68,9 +79,11 @@ flowchart LR
 
 ### Dettaglio tabelle e vincoli
 
-Lo schema concettuale è implementato in SQLite con tre tabelle principali:
+Lo schema concettuale è implementato in SQLite con quattro tabelle principali:
 
-- **`utente`**: contiene le credenziali e i dati anagrafici (`id_utente`, `nome_utente`, `username` univoco, `password`, `is_admin`). Il flag booleano `is_admin` (`0` o `1`) distingue i ruoli **Operaio** (`0`) e **Admin** (`1`).
+- **`utente`**: contiene le credenziali, i dati anagrafici e il ruolo (`id_utente`, `nome_utente`, `username` univoco, `password`, `ruolo`, `is_active`). La colonna `ruolo` ammette esclusivamente i valori **`operaio`** (default), **`admin`** e **`superadmin`**.
+  - Un indice univoco parziale (`idx_utente_single_superadmin`) garantisce che possa esistere al massimo un solo utente con `ruolo = 'superadmin'`.
 - **`cantiere`**: anagrafica dei cantieri (`id_cantiere`, `nome_cantiere`, `is_active`).
 - **`rapportino`**: associa un operaio a un cantiere in una specifica data (`id_cantiere`, `id_operaio`, `data`, `n_ore > 0`, `descrizione_materiale_utilizzato` opzionale), con chiave primaria composta `(id_cantiere, id_operaio, data)`.
-  - Trigger dedicati garantiscono che un rapportino possa essere assegnato esclusivamente a utenti con `is_admin = 0` (operai).
+  - Trigger dedicati garantiscono che un rapportino possa essere assegnato esclusivamente a utenti con `ruolo = 'operaio'` (escludendo `admin` e `superadmin`) e impediscono il cambio di ruolo da `operaio` per utenti con rapportini già assegnati.
+- **`sessions`**: memorizza le sessioni attive (`token_hash` SHA-256, `user_id`, `expires_at`, `last_seen_at`, `created_at`, `user_agent`) con `ON DELETE CASCADE` verso `utente`.

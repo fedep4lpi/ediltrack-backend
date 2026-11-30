@@ -2,6 +2,7 @@ import * as path from 'node:path'
 import AutoLoad, { type AutoloadPluginOptions } from '@fastify/autoload'
 import { type FastifyPluginAsync } from 'fastify'
 import { fileURLToPath } from 'node:url'
+import { type AuthPluginOptions } from './plugins/auth.ts'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -9,6 +10,8 @@ const __dirname = path.dirname(__filename)
 export type AppOptions = {
   // Place your custom options for app below here.
   dbFile?: string
+  bootstrapEnv?: NodeJS.ProcessEnv
+  auth?: AuthPluginOptions
 } & Partial<AutoloadPluginOptions>
 
 // Pass --options via CLI arguments in command to enable these options.
@@ -39,7 +42,9 @@ const app: FastifyPluginAsync<AppOptions> = async (
   void fastify.register(AutoLoad, {
     dir: path.join(__dirname, 'routes'),
     options: opts,
-    forceESM: true
+    forceESM: true,
+    autoHooks: true,
+    cascadeHooks: true
   })
 }
 

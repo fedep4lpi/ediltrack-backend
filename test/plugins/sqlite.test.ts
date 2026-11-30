@@ -3,8 +3,10 @@ import * as assert from 'node:assert/strict'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
+import { Writable } from 'node:stream'
 import { DatabaseSync } from 'node:sqlite'
 import Fastify from 'fastify'
+import { verifyPassword } from '../../src/lib/password.ts'
 import sqlitePlugin from '../../src/plugins/sqlite.ts'
 
 function getDb (fastify: { sqlite?: unknown }): DatabaseSync {
@@ -12,13 +14,22 @@ function getDb (fastify: { sqlite?: unknown }): DatabaseSync {
   return fastify.sqlite
 }
 
-test('sqlite plugin creates schema, enables foreign keys, and enforces operaio-only triggers', async (t) => {
+test('sqlite plugin creates schema, enforces single superadmin and operaio-only triggers', async (t) => {
   const fastify = Fastify()
   t.after(async () => {
     await fastify.close()
   })
 
-  await fastify.register(sqlitePlugin, { dbFile: ':memory:' })
+  const bootstrapEnv: NodeJS.ProcessEnv = {
+    SUPERADMIN_USERNAME: 'root.super',
+    SUPERADMIN_PASSWORD: 'SuperSecretPassword1!',
+    SUPERADMIN_NAME: 'Root Superadmin'
+  }
+
+  await fastify.register(sqlitePlugin, {
+    dbFile: ':memory:',
+    bootstrapEnv
+  })
   await fastify.ready()
 
   const db = getDb(fastify)
@@ -29,7 +40,7 @@ test('sqlite plugin creates schema, enables foreign keys, and enforces operaio-o
   const objects = db
     .prepare(
       `SELECT type, name FROM sqlite_master
-       WHERE type IN ('table', 'trigger')
+       WHERE type IN ('table', 'trigger', 'index')
          AND name NOT LIKE 'sqlite_%'
        ORDER BY type, name`
     )
@@ -38,21 +49,63 @@ test('sqlite plugin creates schema, enables foreign keys, and enforces operaio-o
   assert.deepEqual(
     objects.map((row) => ({ ...row })),
     [
+      { type: 'index', name: 'idx_sessions_expires_at' },
+      { type: 'index', name: 'idx_sessions_user_id' },
+      { type: 'index', name: 'idx_utente_single_superadmin' },
       { type: 'table', name: 'cantiere' },
       { type: 'table', name: 'rapportino' },
+      { type: 'table', name: 'sessions' },
       { type: 'table', name: 'utente' },
       { type: 'trigger', name: 'trg_rapportino_only_operaio_insert' },
       { type: 'trigger', name: 'trg_rapportino_only_operaio_update' },
-      { type: 'trigger', name: 'trg_utente_no_admin_with_rapportini' }
+      { type: 'trigger', name: 'trg_utente_only_operaio_with_rapportini' }
     ]
   )
 
+  const superadminRow = db
+    .prepare("SELECT id_utente, nome_utente, username, password, ruolo, is_active FROM utente WHERE ruolo = 'superadmin'")
+    .get() as {
+      id_utente: number
+      nome_utente: string
+      username: string
+      password: string
+      ruolo: string
+      is_active: number
+    } | undefined
+
+  assert.ok(superadminRow)
+  assert.equal(superadminRow.nome_utente, 'Root Superadmin')
+  assert.equal(superadminRow.username, 'root.super')
+  assert.equal(superadminRow.ruolo, 'superadmin')
+  assert.equal(superadminRow.is_active, 1)
+  assert.equal(await verifyPassword('SuperSecretPassword1!', superadminRow.password), true)
+
+  // bootstrapEnv is cleared in memory after bootstrap
+  assert.equal(bootstrapEnv.SUPERADMIN_USERNAME, undefined)
+  assert.equal(bootstrapEnv.SUPERADMIN_PASSWORD, undefined)
+  assert.equal(bootstrapEnv.SUPERADMIN_NAME, undefined)
+
+  // Inserting a second superadmin fails due to partial unique index
+  assert.throws(() => {
+    db.prepare(
+      "INSERT INTO utente (nome_utente, username, password, ruolo) VALUES (?, ?, ?, 'superadmin')"
+    ).run('Secondo Super', 'second.super', 'hash')
+  }, /UNIQUE constraint failed/)
+
+  // Invalid ruolo fails CHECK constraint
+  assert.throws(() => {
+    db.prepare(
+      "INSERT INTO utente (nome_utente, username, password, ruolo) VALUES (?, ?, ?, 'manager')"
+    ).run('Bad Role', 'bad.role', 'hash')
+  }, /CHECK constraint failed/)
+
+  // Default ruolo is 'operaio' and default is_active is 1
   const operaioRes = db
-    .prepare('INSERT INTO utente (nome_utente, username, password, is_admin) VALUES (?, ?, ?, ?)')
-    .run('Mario Rossi', 'm.rossi', 'hash1', 0)
+    .prepare('INSERT INTO utente (nome_utente, username, password) VALUES (?, ?, ?)')
+    .run('Mario Rossi', 'm.rossi', 'hash1')
   const adminRes = db
-    .prepare('INSERT INTO utente (nome_utente, username, password, is_admin) VALUES (?, ?, ?, ?)')
-    .run('Luigi Verdi', 'l.verdi', 'hash2', 1)
+    .prepare("INSERT INTO utente (nome_utente, username, password, ruolo) VALUES (?, ?, ?, 'admin')")
+    .run('Luigi Verdi', 'l.verdi', 'hash2')
   const cantiereRes = db
     .prepare('INSERT INTO cantiere (nome_cantiere, is_active) VALUES (?, ?)')
     .run('Cantiere Nord', 1)
@@ -61,60 +114,190 @@ test('sqlite plugin creates schema, enables foreign keys, and enforces operaio-o
   const idAdmin = Number(adminRes.lastInsertRowid)
   const idCantiere = Number(cantiereRes.lastInsertRowid)
 
+  const operaioRow = db
+    .prepare('SELECT ruolo, is_active FROM utente WHERE id_utente = ?')
+    .get(idOperaio) as { ruolo: string, is_active: number }
+  assert.equal(operaioRow.ruolo, 'operaio')
+  assert.equal(operaioRow.is_active, 1)
+
+  // sessions ON DELETE CASCADE removes user sessions when utente is deleted
+  db.prepare(
+    'INSERT INTO sessions (token_hash, user_id, expires_at, last_seen_at, created_at, user_agent) VALUES (?, ?, ?, ?, ?, ?)'
+  ).run('a'.repeat(64), idAdmin, Date.now() + 10000, Date.now(), Date.now(), 'test-agent')
+  db.prepare('DELETE FROM utente WHERE id_utente = ?').run(idAdmin)
+  const remainingSessions = db
+    .prepare('SELECT COUNT(*) AS count FROM sessions WHERE user_id = ?')
+    .get(idAdmin) as { count: number }
+  assert.equal(remainingSessions.count, 0)
+
+  // Re-insert admin for trigger assertions
+  const admin2Res = db
+    .prepare("INSERT INTO utente (nome_utente, username, password, ruolo) VALUES (?, ?, ?, 'admin')")
+    .run('Luigi Verdi', 'l.verdi', 'hash2')
+  const idAdmin2 = Number(admin2Res.lastInsertRowid)
+
   // Inserting a rapportino for an operaio succeeds
   db.prepare(
     'INSERT INTO rapportino (id_cantiere, id_operaio, data, n_ore, descrizione_materiale_utilizzato) VALUES (?, ?, ?, ?, ?)'
   ).run(idCantiere, idOperaio, '2026-11-27', 8, null)
 
-  // Inserting a rapportino for an admin fails
+  // Inserting a rapportino for an admin or superadmin fails
   assert.throws(() => {
     db.prepare(
       'INSERT INTO rapportino (id_cantiere, id_operaio, data, n_ore) VALUES (?, ?, ?, ?)'
-    ).run(idCantiere, idAdmin, '2026-11-28', 4)
+    ).run(idCantiere, idAdmin2, '2026-11-28', 4)
   }, /solo a un operaio/)
 
-  // Reassigning an existing rapportino to an admin fails
+  assert.throws(() => {
+    db.prepare(
+      'INSERT INTO rapportino (id_cantiere, id_operaio, data, n_ore) VALUES (?, ?, ?, ?)'
+    ).run(idCantiere, superadminRow.id_utente, '2026-11-28', 4)
+  }, /solo a un operaio/)
+
+  // Reassigning an existing rapportino to an admin or superadmin fails
   assert.throws(() => {
     db.prepare(
       'UPDATE rapportino SET id_operaio = ? WHERE id_cantiere = ? AND id_operaio = ? AND data = ?'
-    ).run(idAdmin, idCantiere, idOperaio, '2026-11-27')
+    ).run(idAdmin2, idCantiere, idOperaio, '2026-11-27')
   }, /solo a un operaio/)
 
-  // Promoting an operaio with existing rapportini to admin fails
   assert.throws(() => {
-    db.prepare('UPDATE utente SET is_admin = 1 WHERE id_utente = ?').run(idOperaio)
+    db.prepare(
+      'UPDATE rapportino SET id_operaio = ? WHERE id_cantiere = ? AND id_operaio = ? AND data = ?'
+    ).run(superadminRow.id_utente, idCantiere, idOperaio, '2026-11-27')
+  }, /solo a un operaio/)
+
+  // Changing ruolo from operaio to admin fails when rapportini exist
+  assert.throws(() => {
+    db.prepare("UPDATE utente SET ruolo = 'admin' WHERE id_utente = ?").run(idOperaio)
   }, /rapportini assegnati/)
 })
 
-test('sqlite plugin startup is idempotent on existing database file', async (t) => {
+test('sqlite plugin throws on startup when superadmin is missing and env vars are absent or incomplete', async (t) => {
+  const appMissing = Fastify()
+  t.after(async () => {
+    await appMissing.close()
+  })
+
+  await assert.rejects(
+    async () => {
+      await appMissing.register(sqlitePlugin, {
+        dbFile: ':memory:',
+        bootstrapEnv: {}
+      })
+      await appMissing.ready()
+    },
+    /Superadmin non presente nel database/
+  )
+
+  const partialEnv: NodeJS.ProcessEnv = {
+    SUPERADMIN_USERNAME: 'only.user',
+    SUPERADMIN_NAME: 'Solo Nome'
+  }
+  const appPartial = Fastify()
+  t.after(async () => {
+    await appPartial.close()
+  })
+
+  await assert.rejects(
+    async () => {
+      await appPartial.register(sqlitePlugin, {
+        dbFile: ':memory:',
+        bootstrapEnv: partialEnv
+      })
+      await appPartial.ready()
+    },
+    /Superadmin non presente nel database/
+  )
+
+  // Even on error, partial env vars are cleared from memory
+  assert.equal(partialEnv.SUPERADMIN_USERNAME, undefined)
+  assert.equal(partialEnv.SUPERADMIN_NAME, undefined)
+})
+
+test('sqlite plugin enables WAL mode, skips bootstrap when superadmin exists, and warns if env vars remain', async (t) => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ediltrack-sqlite-'))
   const dbFile = path.join(tmpDir, 'nested', 'test.sqlite')
   t.after(() => {
     fs.rmSync(tmpDir, { recursive: true, force: true })
   })
 
+  // First boot creates superadmin with default nome_utente ('Superadmin')
   const app1 = Fastify()
-  await app1.register(sqlitePlugin, { dbFile })
+  await app1.register(sqlitePlugin, {
+    dbFile,
+    bootstrapEnv: {
+      SUPERADMIN_USERNAME: 'capo.supremo',
+      SUPERADMIN_PASSWORD: 'InitialPassword1!'
+    }
+  })
   await app1.ready()
-  getDb(app1)
-    .prepare('INSERT INTO utente (nome_utente, username, password, is_admin) VALUES (?, ?, ?, ?)')
-    .run('Anna Bianchi', 'a.bianchi', 'hash', 0)
+
+  const db1 = getDb(app1)
+  const journal = db1.prepare('PRAGMA journal_mode').get() as { journal_mode: string }
+  assert.equal(journal.journal_mode.toLowerCase(), 'wal')
+
+  const initialRow = db1
+    .prepare("SELECT nome_utente, username, password, ruolo, is_active FROM utente WHERE ruolo = 'superadmin'")
+    .get() as { nome_utente: string, username: string, password: string, ruolo: string, is_active: number } | undefined
+
+  assert.ok(initialRow)
+  assert.equal(initialRow.nome_utente, 'Superadmin')
+  assert.equal(initialRow.username, 'capo.supremo')
+  assert.equal(initialRow.ruolo, 'superadmin')
+  assert.equal(initialRow.is_active, 1)
   await app1.close()
 
-  const app2 = Fastify()
+  // Second boot without SUPERADMIN_* env vars succeeds without warning
+  const logsNoEnv: Array<{ level: number, msg: string }> = []
+  const streamNoEnv = new Writable({
+    write (chunk, _encoding, callback) {
+      logsNoEnv.push(JSON.parse(chunk.toString()))
+      callback()
+    }
+  })
+  const app2 = Fastify({ logger: { stream: streamNoEnv } })
   t.after(async () => {
     await app2.close()
   })
-  await app2.register(sqlitePlugin, { dbFile })
+  await app2.register(sqlitePlugin, { dbFile, bootstrapEnv: {} })
   await app2.ready()
+  assert.equal(logsNoEnv.some((entry) => entry.level >= 40), false)
+  await app2.close()
 
-  const row = getDb(app2)
-    .prepare('SELECT nome_utente, username, is_admin FROM utente WHERE username = ?')
-    .get('a.bianchi') as { nome_utente: string, username: string, is_admin: number } | undefined
-
-  assert.deepEqual(row ? { ...row } : undefined, {
-    nome_utente: 'Anna Bianchi',
-    username: 'a.bianchi',
-    is_admin: 0
+  // Third boot with stale SUPERADMIN_* env vars keeps existing superadmin, logs warning, and clears env
+  const staleEnv: NodeJS.ProcessEnv = {
+    SUPERADMIN_USERNAME: 'altro.superadmin',
+    SUPERADMIN_PASSWORD: 'DifferentPassword2!',
+    SUPERADMIN_NAME: 'Altro Nome'
+  }
+  const logsWithEnv: Array<{ level: number, msg: string }> = []
+  const streamWithEnv = new Writable({
+    write (chunk, _encoding, callback) {
+      logsWithEnv.push(JSON.parse(chunk.toString()))
+      callback()
+    }
   })
+  const app3 = Fastify({ logger: { stream: streamWithEnv } })
+  t.after(async () => {
+    await app3.close()
+  })
+  await app3.register(sqlitePlugin, { dbFile, bootstrapEnv: staleEnv })
+  await app3.ready()
+
+  const afterRow = getDb(app3)
+    .prepare("SELECT nome_utente, username, password FROM utente WHERE ruolo = 'superadmin'")
+    .get() as { nome_utente: string, username: string, password: string }
+
+  assert.equal(afterRow.username, 'capo.supremo')
+  assert.equal(afterRow.nome_utente, 'Superadmin')
+  assert.equal(afterRow.password, initialRow.password)
+  assert.equal(staleEnv.SUPERADMIN_USERNAME, undefined)
+  assert.equal(staleEnv.SUPERADMIN_PASSWORD, undefined)
+  assert.equal(staleEnv.SUPERADMIN_NAME, undefined)
+  assert.ok(
+    logsWithEnv.some(
+      (entry) => entry.level === 40 && entry.msg.includes('SUPERADMIN_*')
+    )
+  )
 })

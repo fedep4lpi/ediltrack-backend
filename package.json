@@ -12,9 +12,9 @@
     "clean": "node scripts/clean.mjs",
     "build": "node scripts/build.mjs",
     "build:ts": "node scripts/build.mjs",
-    "start": "fastify start -o -l info dist/app.js",
+    "start": "node --env-file-if-exists=.env node_modules/fastify-cli/cli.js start -o -l info dist/app.js",
     "watch:ts": "tsc -w",
-    "dev": "node --watch-path=src node_modules/fastify-cli/cli.js start -o -l info src/app.ts"
+    "dev": "node --env-file-if-exists=.env --watch-path=src node_modules/fastify-cli/cli.js start -o -l info src/app.ts"
   },
   "keywords": [],
   "author": "",
@@ -24,7 +24,9 @@
   },
   "dependencies": {
     "@fastify/autoload": "^6.0.0",
+    "@fastify/cookie": "^11.1.5",
     "@fastify/sensible": "^6.0.0",
+    "@fastify/type-provider-typebox": "^6.3.0",
     "fastify": "^5.0.0",
     "fastify-cli": "^8.0.3",
     "fastify-plugin": "^6.0.0",
