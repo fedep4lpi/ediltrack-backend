@@ -60,7 +60,7 @@ All'avvio, il plugin SQLite ([`src/plugins/sqlite.ts`](./src/plugins/sqlite.ts))
 ```mermaid
 flowchart LR
     CANTIERE["<b>CANTIERE</b><br/><u>id_cantiere</u><br/>nome_cantiere<br/>is_active (bool)"]
-    RAPPORTINO{"<b>RAPPORTINO</b><br/><u>id_cantiere</u>, <u>id_operaio</u>, <u>data (date)</u><br/>n_ore<br/>descrizione_materiale_utilizzato (opt)"}
+    RAPPORTINO{"<b>RAPPORTINO</b><br/><u>id_cantiere</u>, <u>id_operaio</u>, <u>data (date)</u><br/>n_ore<br/>numero_ddt (opt)<br/>extra_ddt (opt)"}
     OPERAIO["<b>OPERAIO</b><br/><u>id_utente</u><br/>ruolo = 'operaio'"]
     UTENTE{"<b>UTENTE</b><br/><u>id_utente</u><br/>nome_utente<br/>username, password<br/>ruolo, is_active"}
     ADMIN["<b>ADMIN / SUPERADMIN</b><br/><u>id_utente</u><br/>ruolo IN ('admin', 'superadmin')"]
@@ -84,6 +84,6 @@ Lo schema concettuale è implementato in SQLite con quattro tabelle principali:
 - **`utente`**: contiene le credenziali, i dati anagrafici e il ruolo (`id_utente`, `nome_utente`, `username` univoco, `password`, `ruolo`, `is_active`). La colonna `ruolo` ammette esclusivamente i valori **`operaio`** (default), **`admin`** e **`superadmin`**.
   - Un indice univoco parziale (`idx_utente_single_superadmin`) garantisce che possa esistere al massimo un solo utente con `ruolo = 'superadmin'`.
 - **`cantiere`**: anagrafica dei cantieri (`id_cantiere`, `nome_cantiere`, `is_active`).
-- **`rapportino`**: associa un operaio a un cantiere in una specifica data (`id_cantiere`, `id_operaio`, `data`, `n_ore > 0`, `descrizione_materiale_utilizzato` opzionale), con chiave primaria composta `(id_cantiere, id_operaio, data)`.
+- **`rapportino`**: associa un operaio a un cantiere in una specifica data (`id_cantiere`, `id_operaio`, `data`, `n_ore > 0`, `numero_ddt` e `extra_ddt` opzionali), con chiave primaria composta `(id_cantiere, id_operaio, data)`.
   - Trigger dedicati garantiscono che un rapportino possa essere assegnato esclusivamente a utenti con `ruolo = 'operaio'` (escludendo `admin` e `superadmin`) e impediscono il cambio di ruolo da `operaio` per utenti con rapportini già assegnati.
 - **`sessions`**: memorizza le sessioni attive (`token_hash` SHA-256, `user_id`, `expires_at`, `last_seen_at`, `created_at`, `user_agent`) con `ON DELETE CASCADE` verso `utente`.

@@ -40,11 +40,12 @@ CREATE TABLE IF NOT EXISTS cantiere (
 );
 
 CREATE TABLE IF NOT EXISTS rapportino (
-  id_cantiere                      INTEGER NOT NULL,
-  id_operaio                       INTEGER NOT NULL,
-  data                             TEXT    NOT NULL,
-  n_ore                            REAL    NOT NULL CHECK (n_ore > 0),
-  descrizione_materiale_utilizzato TEXT,
+  id_cantiere INTEGER NOT NULL,
+  id_operaio  INTEGER NOT NULL,
+  data        TEXT    NOT NULL,
+  n_ore       REAL    NOT NULL CHECK (n_ore > 0),
+  numero_ddt  TEXT,
+  extra_ddt   TEXT,
   PRIMARY KEY (id_cantiere, id_operaio, data),
   FOREIGN KEY (id_cantiere) REFERENCES cantiere(id_cantiere)
     ON UPDATE CASCADE

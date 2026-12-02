@@ -138,8 +138,8 @@ test('sqlite plugin creates schema, enforces single superadmin and operaio-only 
 
   // Inserting a rapportino for an operaio succeeds
   db.prepare(
-    'INSERT INTO rapportino (id_cantiere, id_operaio, data, n_ore, descrizione_materiale_utilizzato) VALUES (?, ?, ?, ?, ?)'
-  ).run(idCantiere, idOperaio, '2026-11-27', 8, null)
+    'INSERT INTO rapportino (id_cantiere, id_operaio, data, n_ore, numero_ddt, extra_ddt) VALUES (?, ?, ?, ?, ?, ?)'
+  ).run(idCantiere, idOperaio, '2026-11-27', 8, null, null)
 
   // Inserting a rapportino for an admin or superadmin fails
   assert.throws(() => {
