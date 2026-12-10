@@ -43,6 +43,22 @@ Il server sarà disponibile su [http://localhost:3000](http://localhost:3000).
 | `npm test` | Esegue typecheck e suite di test |
 | `npm run clean` | Rimuove i file generati dalla build |
 
+### Variabili d'ambiente
+
+Tutte le variabili configurabili sono elencate in [`.env.example`](./.env.example). Quelle opzionali sono commentate di default:
+
+| Variabile | Default | Descrizione |
+| --- | --- | --- |
+| `NODE_ENV` | *(non impostata)* | Ambiente di esecuzione; con `production` abilita di default i cookie `Secure` |
+| `PORT` | `3000` | Porta di ascolto del server HTTP |
+| `FASTIFY_ADDRESS` | `localhost` (`0.0.0.0` in Docker/K8s) | Indirizzo di bind del server HTTP |
+| `SQLITE_DB_FILE` | `data/ediltrack.sqlite` | Percorso del file SQLite (oppure `:memory:`) |
+| `COOKIE_SECURE` | `true` se `NODE_ENV=production`, altrimenti `false` | Forza il flag `Secure` e il prefisso `__Host-` sul cookie di sessione |
+| `APP_TIMEZONE` | `Europe/Rome` | Fuso orario IANA usato per il calcolo della data odierna e dei mesi solari |
+| `SUPERADMIN_USERNAME` | *(obbligatoria al primo avvio)* | Username del `superadmin` iniziale (rimuovere dopo il primo avvio) |
+| `SUPERADMIN_PASSWORD` | *(obbligatoria al primo avvio)* | Password del `superadmin` iniziale (rimuovere dopo il primo avvio) |
+| `SUPERADMIN_NAME` | `Superadmin` | Nome visualizzato del `superadmin` iniziale (rimuovere dopo il primo avvio) |
+
 ### Configurazione database e bootstrap
 
 All'avvio, il plugin SQLite ([`src/plugins/sqlite.ts`](./src/plugins/sqlite.ts)) inizializza automaticamente il database, crea le tabelle se non esistono ed esegue il bootstrap del `superadmin` ([`src/lib/bootstrap.ts`](./src/lib/bootstrap.ts)):
