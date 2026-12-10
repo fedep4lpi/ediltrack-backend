@@ -48,6 +48,31 @@ async function build (
   return app
 }
 
+export interface CreateTestCantiereInput {
+  nomeCantiere?: string
+  isActive?: boolean
+}
+
+async function createTestCantiere (
+  app: FastifyInstance,
+  overrides: CreateTestCantiereInput = {}
+): Promise<{ id: number, nomeCantiere: string, isActive: boolean }> {
+  const nomeCantiere = overrides.nomeCantiere ?? 'Cantiere Test'
+  const isActive = overrides.isActive ?? true
+
+  const res = getDatabase(app)
+    .prepare(
+      'INSERT INTO cantiere (nome_cantiere, is_active) VALUES (?, ?)'
+    )
+    .run(nomeCantiere, isActive ? 1 : 0)
+
+  return {
+    id: Number(res.lastInsertRowid),
+    nomeCantiere,
+    isActive
+  }
+}
+
 export interface CreateTestUserInput {
   nomeUtente?: string
   username?: string
@@ -127,6 +152,7 @@ async function loginAndGetCookie (
 export {
   config,
   build,
+  createTestCantiere,
   createTestUser,
   getSetCookieHeader,
   loginAndGetCookie

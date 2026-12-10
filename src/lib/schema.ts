@@ -46,7 +46,7 @@ CREATE TABLE IF NOT EXISTS rapportino (
   n_ore       REAL    NOT NULL CHECK (n_ore > 0),
   numero_ddt  TEXT,
   extra_ddt   TEXT,
-  PRIMARY KEY (id_cantiere, id_operaio, data),
+  PRIMARY KEY (id_operaio, data, id_cantiere),
   FOREIGN KEY (id_cantiere) REFERENCES cantiere(id_cantiere)
     ON UPDATE CASCADE
     ON DELETE RESTRICT,

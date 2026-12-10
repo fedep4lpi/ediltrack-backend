@@ -62,6 +62,15 @@ test('sqlite plugin creates schema, enforces single superadmin and operaio-only 
     ]
   )
 
+  const rapportinoColumns = db
+    .prepare('PRAGMA table_info(rapportino)')
+    .all() as Array<{ name: string, pk: number }>
+  const pkColumns = rapportinoColumns
+    .filter((col) => col.pk > 0)
+    .sort((a, b) => a.pk - b.pk)
+    .map((col) => col.name)
+  assert.deepEqual(pkColumns, ['id_operaio', 'data', 'id_cantiere'])
+
   const superadminRow = db
     .prepare("SELECT id_utente, nome_utente, username, password, ruolo, is_active FROM utente WHERE ruolo = 'superadmin'")
     .get() as {
