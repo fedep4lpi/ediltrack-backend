@@ -63,7 +63,7 @@ const authRoutes: FastifyPluginAsyncTypebox = async (fastify): Promise<void> => 
     },
     async (request, reply) => {
       const { username, password } = request.body
-      const user = findUserByUsernameStmt.get(username) as UtenteRow | undefined
+      const user = findUserByUsernameStmt.get(username) as unknown as UtenteRow | undefined
 
       if (!user) {
         await verifyDummyPassword(password)

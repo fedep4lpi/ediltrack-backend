@@ -243,7 +243,7 @@ export default fp<AuthPluginOptions>(
       }
 
       const tokenHash = hashSessionToken(token)
-      const row = lookupSessionStmt.get(tokenHash) as SessionLookupRow | undefined
+      const row = lookupSessionStmt.get(tokenHash) as unknown as SessionLookupRow | undefined
 
       if (!row) {
         clearSessionCookie(reply)

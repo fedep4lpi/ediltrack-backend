@@ -137,7 +137,7 @@ const superadminUsersRoutes: FastifyPluginAsyncTypebox = async (fastify): Promis
     id: number,
     superadminForbiddenMessage: string
   ): ManagedUserRow {
-    const user = findUserByIdStmt.get(id) as UtenteRow | undefined
+    const user = findUserByIdStmt.get(id) as unknown as UtenteRow | undefined
     if (!user) {
       throw fastify.httpErrors.notFound('Utente non trovato')
     }
