@@ -140,14 +140,18 @@ test('POST /operaio/rapportini creates rapportini, normalizes optional DDT field
     }
   })
   assert.equal(res1.statusCode, 201)
-  assert.deepEqual(JSON.parse(res1.payload), {
+  const payload1 = JSON.parse(res1.payload)
+  assert.ok(Number.isInteger(payload1.rapportino.id) && payload1.rapportino.id > 0)
+  assert.deepEqual(payload1, {
     rapportino: {
+      id: payload1.rapportino.id,
       idCantiere: c1.id,
       nomeCantiere: 'Cantiere Nord',
       data: '2026-04-15',
       nOre: 8,
       numeroDdt: 'DDT-123',
-      extraDdt: 'Cemento 25kg'
+      extraDdt: 'Cemento 25kg',
+      isConfermato: false
     }
   })
 
@@ -165,14 +169,18 @@ test('POST /operaio/rapportini creates rapportini, normalizes optional DDT field
     }
   })
   assert.equal(res2.statusCode, 201)
-  assert.deepEqual(JSON.parse(res2.payload), {
+  const payload2 = JSON.parse(res2.payload)
+  assert.ok(Number.isInteger(payload2.rapportino.id) && payload2.rapportino.id > payload1.rapportino.id)
+  assert.deepEqual(payload2, {
     rapportino: {
+      id: payload2.rapportino.id,
       idCantiere: c2.id,
       nomeCantiere: 'Cantiere Sud',
       data: '2026-04-15',
       nOre: 5,
       numeroDdt: null,
-      extraDdt: null
+      extraDdt: null,
+      isConfermato: false
     }
   })
 
@@ -188,14 +196,18 @@ test('POST /operaio/rapportini creates rapportini, normalizes optional DDT field
     }
   })
   assert.equal(res3.statusCode, 201)
-  assert.deepEqual(JSON.parse(res3.payload), {
+  const payload3 = JSON.parse(res3.payload)
+  assert.ok(Number.isInteger(payload3.rapportino.id) && payload3.rapportino.id > payload2.rapportino.id)
+  assert.deepEqual(payload3, {
     rapportino: {
+      id: payload3.rapportino.id,
       idCantiere: c1.id,
       nomeCantiere: 'Cantiere Nord',
       data: '2026-03-20',
       nOre: 7.5,
       numeroDdt: null,
-      extraDdt: null
+      extraDdt: null,
+      isConfermato: false
     }
   })
 
@@ -212,25 +224,194 @@ test('POST /operaio/rapportini creates rapportini, normalizes optional DDT field
     }
   })
   assert.equal(resOther.statusCode, 201)
+  const payloadOther = JSON.parse(resOther.payload)
+  assert.ok(Number.isInteger(payloadOther.rapportino.id) && payloadOther.rapportino.id > payload3.rapportino.id)
+  assert.equal(payloadOther.rapportino.isConfermato, false)
 
   const dbRows = getDatabase(app)
-    .prepare('SELECT id_cantiere, id_operaio, data, n_ore, numero_ddt, extra_ddt FROM rapportino ORDER BY id_operaio, data, id_cantiere')
+    .prepare(
+      `SELECT
+         id_rapportino,
+         id_cantiere,
+         id_operaio,
+         data,
+         n_ore,
+         numero_ddt,
+         extra_ddt,
+         created_at,
+         created_by,
+         updated_at,
+         updated_by,
+         is_confermato,
+         confermato_da,
+         confermato_il
+       FROM rapportino
+       ORDER BY id_operaio, data, id_cantiere`
+    )
     .all() as Array<{
+      id_rapportino: number
       id_cantiere: number
       id_operaio: number
       data: string
       n_ore: number
       numero_ddt: string | null
       extra_ddt: string | null
+      created_at: number
+      created_by: number
+      updated_at: number | null
+      updated_by: number | null
+      is_confermato: number
+      confermato_da: number | null
+      confermato_il: number | null
     }>
 
   assert.deepEqual(
     dbRows.map((row) => ({ ...row })),
     [
-      { id_cantiere: c1.id, id_operaio: operaio1.id, data: '2026-03-20', n_ore: 7.5, numero_ddt: null, extra_ddt: null },
-      { id_cantiere: c1.id, id_operaio: operaio1.id, data: '2026-04-15', n_ore: 8, numero_ddt: 'DDT-123', extra_ddt: 'Cemento 25kg' },
-      { id_cantiere: c2.id, id_operaio: operaio1.id, data: '2026-04-15', n_ore: 5, numero_ddt: null, extra_ddt: null },
-      { id_cantiere: c1.id, id_operaio: operaio2.id, data: '2026-04-15', n_ore: 13, numero_ddt: null, extra_ddt: null }
+      {
+        id_rapportino: payload3.rapportino.id,
+        id_cantiere: c1.id,
+        id_operaio: operaio1.id,
+        data: '2026-03-20',
+        n_ore: 7.5,
+        numero_ddt: null,
+        extra_ddt: null,
+        created_at: FIXED_NOW_APR_2026,
+        created_by: operaio1.id,
+        updated_at: null,
+        updated_by: null,
+        is_confermato: 0,
+        confermato_da: null,
+        confermato_il: null
+      },
+      {
+        id_rapportino: payload1.rapportino.id,
+        id_cantiere: c1.id,
+        id_operaio: operaio1.id,
+        data: '2026-04-15',
+        n_ore: 8,
+        numero_ddt: 'DDT-123',
+        extra_ddt: 'Cemento 25kg',
+        created_at: FIXED_NOW_APR_2026,
+        created_by: operaio1.id,
+        updated_at: null,
+        updated_by: null,
+        is_confermato: 0,
+        confermato_da: null,
+        confermato_il: null
+      },
+      {
+        id_rapportino: payload2.rapportino.id,
+        id_cantiere: c2.id,
+        id_operaio: operaio1.id,
+        data: '2026-04-15',
+        n_ore: 5,
+        numero_ddt: null,
+        extra_ddt: null,
+        created_at: FIXED_NOW_APR_2026,
+        created_by: operaio1.id,
+        updated_at: null,
+        updated_by: null,
+        is_confermato: 0,
+        confermato_da: null,
+        confermato_il: null
+      },
+      {
+        id_rapportino: payloadOther.rapportino.id,
+        id_cantiere: c1.id,
+        id_operaio: operaio2.id,
+        data: '2026-04-15',
+        n_ore: 13,
+        numero_ddt: null,
+        extra_ddt: null,
+        created_at: FIXED_NOW_APR_2026,
+        created_by: operaio2.id,
+        updated_at: null,
+        updated_by: null,
+        is_confermato: 0,
+        confermato_da: null,
+        confermato_il: null
+      }
+    ]
+  )
+
+  const auditRows = getDatabase(app)
+    .prepare(
+      'SELECT id_rapportino, azione, id_utente, eseguito_il, dettagli FROM rapportino_audit ORDER BY id_audit ASC'
+    )
+    .all() as Array<{
+      id_rapportino: number
+      azione: string
+      id_utente: number
+      eseguito_il: number
+      dettagli: string | null
+    }>
+
+  assert.deepEqual(
+    auditRows.map((row) => ({
+      id_rapportino: row.id_rapportino,
+      azione: row.azione,
+      id_utente: row.id_utente,
+      eseguito_il: row.eseguito_il,
+      dettagli: row.dettagli ? JSON.parse(row.dettagli) : null
+    })),
+    [
+      {
+        id_rapportino: payload1.rapportino.id,
+        azione: 'creazione',
+        id_utente: operaio1.id,
+        eseguito_il: FIXED_NOW_APR_2026,
+        dettagli: {
+          idCantiere: c1.id,
+          idOperaio: operaio1.id,
+          data: '2026-04-15',
+          nOre: 8,
+          numeroDdt: 'DDT-123',
+          extraDdt: 'Cemento 25kg'
+        }
+      },
+      {
+        id_rapportino: payload2.rapportino.id,
+        azione: 'creazione',
+        id_utente: operaio1.id,
+        eseguito_il: FIXED_NOW_APR_2026,
+        dettagli: {
+          idCantiere: c2.id,
+          idOperaio: operaio1.id,
+          data: '2026-04-15',
+          nOre: 5,
+          numeroDdt: null,
+          extraDdt: null
+        }
+      },
+      {
+        id_rapportino: payload3.rapportino.id,
+        azione: 'creazione',
+        id_utente: operaio1.id,
+        eseguito_il: FIXED_NOW_APR_2026,
+        dettagli: {
+          idCantiere: c1.id,
+          idOperaio: operaio1.id,
+          data: '2026-03-20',
+          nOre: 7.5,
+          numeroDdt: null,
+          extraDdt: null
+        }
+      },
+      {
+        id_rapportino: payloadOther.rapportino.id,
+        azione: 'creazione',
+        id_utente: operaio2.id,
+        eseguito_il: FIXED_NOW_APR_2026,
+        dettagli: {
+          idCantiere: c1.id,
+          idOperaio: operaio2.id,
+          data: '2026-04-15',
+          nOre: 13,
+          numeroDdt: null,
+          extraDdt: null
+        }
+      }
     ]
   )
 })
@@ -333,6 +514,12 @@ test('POST /operaio/rapportini enforces duplicate, cantiere, date, and 13-hour l
     })
     assert.equal(badRes.statusCode, 400, `Expected 400 for payload ${JSON.stringify(payload)}`)
   }
+
+  // Failed requests must not leave orphan audit rows
+  const auditCount = getDatabase(app)
+    .prepare('SELECT COUNT(*) AS count FROM rapportino_audit')
+    .get() as { count: number }
+  assert.equal(auditCount.count, 2)
 })
 
 test('GET /operaio/rapportini returns current month by default, filters past months, and isolates operai', async (t) => {
@@ -340,6 +527,7 @@ test('GET /operaio/rapportini returns current month by default, filters past mon
 
   const operaio1 = await createTestUser(app, { username: 'op.alpha' })
   const operaio2 = await createTestUser(app, { username: 'op.beta' })
+  const admin = await createTestUser(app, { username: 'admin.verifier', role: 'admin' })
   const cookie1 = await loginAndGetCookie(app, operaio1.username, operaio1.password)
   const cookie2 = await loginAndGetCookie(app, operaio2.username, operaio2.password)
 
@@ -347,19 +535,24 @@ test('GET /operaio/rapportini returns current month by default, filters past mon
   const c2 = await createTestCantiere(app, { nomeCantiere: 'Cantiere Due' })
 
   const insertStmt = getDatabase(app).prepare(
-    'INSERT INTO rapportino (id_cantiere, id_operaio, data, n_ore, numero_ddt, extra_ddt) VALUES (?, ?, ?, ?, ?, ?)'
+    'INSERT INTO rapportino (id_cantiere, id_operaio, data, n_ore, numero_ddt, extra_ddt, created_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
   )
 
   // Operaio 1: April 2026 (current month), March 2026, Feb 2024 (leap year)
-  insertStmt.run(c2.id, operaio1.id, '2026-04-01', 8, null, null)
-  insertStmt.run(c1.id, operaio1.id, '2026-04-15', 6, 'DDT-15', null)
-  insertStmt.run(c2.id, operaio1.id, '2026-04-15', 4.5, null, 'Extra 15')
-  insertStmt.run(c1.id, operaio1.id, '2026-03-31', 8, 'DDT-MAR', null)
-  insertStmt.run(c1.id, operaio1.id, '2026-03-01', 7, null, null)
-  insertStmt.run(c1.id, operaio1.id, '2024-02-29', 9, 'DDT-LEAP', 'Bisestile')
+  const idApr01 = Number(insertStmt.run(c2.id, operaio1.id, '2026-04-01', 8, null, null, FIXED_NOW_APR_2026, operaio1.id).lastInsertRowid)
+  const idApr15C1 = Number(insertStmt.run(c1.id, operaio1.id, '2026-04-15', 6, 'DDT-15', null, FIXED_NOW_APR_2026, operaio1.id).lastInsertRowid)
+  const idApr15C2 = Number(insertStmt.run(c2.id, operaio1.id, '2026-04-15', 4.5, null, 'Extra 15', FIXED_NOW_APR_2026, operaio1.id).lastInsertRowid)
+  const idMar31 = Number(insertStmt.run(c1.id, operaio1.id, '2026-03-31', 8, 'DDT-MAR', null, FIXED_NOW_APR_2026, operaio1.id).lastInsertRowid)
+  const idMar01 = Number(insertStmt.run(c1.id, operaio1.id, '2026-03-01', 7, null, null, FIXED_NOW_APR_2026, operaio1.id).lastInsertRowid)
+  const idFeb29 = Number(insertStmt.run(c1.id, operaio1.id, '2024-02-29', 9, 'DDT-LEAP', 'Bisestile', FIXED_NOW_APR_2026, operaio1.id).lastInsertRowid)
+
+  // Mark one April rapportino as confirmed by admin
+  getDatabase(app)
+    .prepare('UPDATE rapportino SET is_confermato = 1, confermato_da = ?, confermato_il = ? WHERE id_rapportino = ?')
+    .run(admin.id, FIXED_NOW_APR_2026, idApr15C1)
 
   // Operaio 2: April 2026 (must never leak to operaio 1)
-  insertStmt.run(c1.id, operaio2.id, '2026-04-15', 8, 'OTHER', null)
+  insertStmt.run(c1.id, operaio2.id, '2026-04-15', 8, 'OTHER', null, FIXED_NOW_APR_2026, operaio2.id)
 
   // Deactivate c2 after historical rapportini were created -> still visible in GET
   getDatabase(app).prepare('UPDATE cantiere SET is_active = 0 WHERE id_cantiere = ?').run(c2.id)
@@ -380,28 +573,34 @@ test('GET /operaio/rapportini returns current month by default, filters past mon
     },
     rapportini: [
       {
+        id: idApr15C1,
         idCantiere: c1.id,
         nomeCantiere: 'Cantiere Uno',
         data: '2026-04-15',
         nOre: 6,
         numeroDdt: 'DDT-15',
-        extraDdt: null
+        extraDdt: null,
+        isConfermato: true
       },
       {
+        id: idApr15C2,
         idCantiere: c2.id,
         nomeCantiere: 'Cantiere Due',
         data: '2026-04-15',
         nOre: 4.5,
         numeroDdt: null,
-        extraDdt: 'Extra 15'
+        extraDdt: 'Extra 15',
+        isConfermato: false
       },
       {
+        id: idApr01,
         idCantiere: c2.id,
         nomeCantiere: 'Cantiere Due',
         data: '2026-04-01',
         nOre: 8,
         numeroDdt: null,
-        extraDdt: null
+        extraDdt: null,
+        isConfermato: false
       }
     ]
   })
@@ -423,20 +622,24 @@ test('GET /operaio/rapportini returns current month by default, filters past mon
       },
       rapportini: [
         {
+          id: idMar31,
           idCantiere: c1.id,
           nomeCantiere: 'Cantiere Uno',
           data: '2026-03-31',
           nOre: 8,
           numeroDdt: 'DDT-MAR',
-          extraDdt: null
+          extraDdt: null,
+          isConfermato: false
         },
         {
+          id: idMar01,
           idCantiere: c1.id,
           nomeCantiere: 'Cantiere Uno',
           data: '2026-03-01',
           nOre: 7,
           numeroDdt: null,
-          extraDdt: null
+          extraDdt: null,
+          isConfermato: false
         }
       ]
     })
@@ -458,12 +661,14 @@ test('GET /operaio/rapportini returns current month by default, filters past mon
     },
     rapportini: [
       {
+        id: idFeb29,
         idCantiere: c1.id,
         nomeCantiere: 'Cantiere Uno',
         data: '2024-02-29',
         nOre: 9,
         numeroDdt: 'DDT-LEAP',
-        extraDdt: 'Bisestile'
+        extraDdt: 'Bisestile',
+        isConfermato: false
       }
     ]
   })

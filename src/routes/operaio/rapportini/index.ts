@@ -5,17 +5,19 @@ import {
   isFutureMonth,
   isValidIsoDate
 } from '../../../lib/dates.ts'
-import { getDatabase } from '../../../lib/schema.ts'
+import { getDatabase, runInTransaction } from '../../../lib/schema.ts'
 
 const MAX_DAILY_HOURS = 13
 
 interface RapportinoRow {
+  id_rapportino: number
   id_cantiere: number
   nome_cantiere: string
   data: string
   n_ore: number
   numero_ddt: string | null
   extra_ddt: string | null
+  is_confermato: number
 }
 
 interface CantiereLookupRow {
@@ -29,12 +31,14 @@ interface SumDailyHoursRow {
 }
 
 const rapportinoSchema = Type.Object({
+  id: Type.Integer(),
   idCantiere: Type.Integer(),
   nomeCantiere: Type.String(),
   data: Type.String(),
   nOre: Type.Number(),
   numeroDdt: Type.Union([Type.String(), Type.Null()]),
-  extraDdt: Type.Union([Type.String(), Type.Null()])
+  extraDdt: Type.Union([Type.String(), Type.Null()]),
+  isConfermato: Type.Boolean()
 })
 
 const periodoSchema = Type.Object({
@@ -74,12 +78,14 @@ const createRapportinoResponseSchema = Type.Object({
 
 function mapRapportino (row: RapportinoRow) {
   return {
+    id: row.id_rapportino,
     idCantiere: row.id_cantiere,
     nomeCantiere: row.nome_cantiere,
     data: row.data,
     nOre: row.n_ore,
     numeroDdt: row.numero_ddt,
-    extraDdt: row.extra_ddt
+    extraDdt: row.extra_ddt,
+    isConfermato: row.is_confermato === 1
   }
 }
 
@@ -108,12 +114,14 @@ const operaioRapportiniRoutes: FastifyPluginAsyncTypebox = async (fastify): Prom
 
   const listRapportiniStmt = db.prepare(`
     SELECT
+      r.id_rapportino,
       r.id_cantiere,
       c.nome_cantiere,
       r.data,
       r.n_ore,
       r.numero_ddt,
-      r.extra_ddt
+      r.extra_ddt,
+      r.is_confermato
     FROM rapportino r
     JOIN cantiere c ON c.id_cantiere = r.id_cantiere
     WHERE r.id_operaio = ?
@@ -141,8 +149,22 @@ const operaioRapportiniRoutes: FastifyPluginAsyncTypebox = async (fastify): Prom
   `)
 
   const insertRapportinoStmt = db.prepare(`
-    INSERT INTO rapportino (id_cantiere, id_operaio, data, n_ore, numero_ddt, extra_ddt)
-    VALUES (?, ?, ?, ?, ?, ?)
+    INSERT INTO rapportino (
+      id_cantiere,
+      id_operaio,
+      data,
+      n_ore,
+      numero_ddt,
+      extra_ddt,
+      created_at,
+      created_by
+    )
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `)
+
+  const insertAuditStmt = db.prepare(`
+    INSERT INTO rapportino_audit (id_rapportino, azione, id_utente, eseguito_il, dettagli)
+    VALUES (?, ?, ?, ?, ?)
   `)
 
   fastify.get(
@@ -195,7 +217,8 @@ const operaioRapportiniRoutes: FastifyPluginAsyncTypebox = async (fastify): Prom
         throw fastify.httpErrors.badRequest('Data non valida')
       }
 
-      const today = getTodayParts(fastify.auth.now())
+      const now = fastify.auth.now()
+      const today = getTodayParts(now)
       if (data > today.isoDate) {
         throw fastify.httpErrors.badRequest('Non è possibile inserire un rapportino con data futura')
       }
@@ -211,21 +234,45 @@ const operaioRapportiniRoutes: FastifyPluginAsyncTypebox = async (fastify): Prom
         throw fastify.httpErrors.badRequest('Cantiere non attivo')
       }
 
-      const existing = findExistingRapportinoStmt.get(operaioId, data, idCantiere)
-      if (existing) {
-        throw fastify.httpErrors.conflict('Esiste già un rapportino per questo cantiere in questa data')
-      }
+      const auditDetails = JSON.stringify({
+        idCantiere,
+        idOperaio: operaioId,
+        data,
+        nOre,
+        numeroDdt,
+        extraDdt
+      })
 
-      const sumRow = sumDailyHoursStmt.get(operaioId, data) as unknown as SumDailyHoursRow
-      const totalOre = Math.round((sumRow.total_ore + nOre) * 1e6) / 1e6
-      if (totalOre > MAX_DAILY_HOURS) {
-        throw fastify.httpErrors.badRequest(
-          `Il totale delle ore giornaliere non può superare ${MAX_DAILY_HOURS}`
-        )
-      }
-
+      let insertedId: number
       try {
-        insertRapportinoStmt.run(idCantiere, operaioId, data, nOre, numeroDdt, extraDdt)
+        insertedId = runInTransaction(db, () => {
+          const existing = findExistingRapportinoStmt.get(operaioId, data, idCantiere)
+          if (existing) {
+            throw fastify.httpErrors.conflict('Esiste già un rapportino per questo cantiere in questa data')
+          }
+
+          const sumRow = sumDailyHoursStmt.get(operaioId, data) as unknown as SumDailyHoursRow
+          const totalOre = Math.round((sumRow.total_ore + nOre) * 1e6) / 1e6
+          if (totalOre > MAX_DAILY_HOURS) {
+            throw fastify.httpErrors.badRequest(
+              `Il totale delle ore giornaliere non può superare ${MAX_DAILY_HOURS}`
+            )
+          }
+
+          const res = insertRapportinoStmt.run(
+            idCantiere,
+            operaioId,
+            data,
+            nOre,
+            numeroDdt,
+            extraDdt,
+            now,
+            operaioId
+          )
+          const rapportinoId = Number(res.lastInsertRowid)
+          insertAuditStmt.run(rapportinoId, 'creazione', operaioId, now, auditDetails)
+          return rapportinoId
+        })
       } catch (err) {
         if (isPrimaryKeyOrUniqueError(err)) {
           throw fastify.httpErrors.conflict('Esiste già un rapportino per questo cantiere in questa data')
@@ -235,12 +282,14 @@ const operaioRapportiniRoutes: FastifyPluginAsyncTypebox = async (fastify): Prom
 
       return reply.code(201).send({
         rapportino: {
+          id: insertedId,
           idCantiere,
           nomeCantiere: cantiere.nome_cantiere,
           data,
           nOre,
           numeroDdt,
-          extraDdt
+          extraDdt,
+          isConfermato: false
         }
       })
     }

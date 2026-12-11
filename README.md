@@ -76,30 +76,37 @@ All'avvio, il plugin SQLite ([`src/plugins/sqlite.ts`](./src/plugins/sqlite.ts))
 ```mermaid
 flowchart LR
     CANTIERE["<b>CANTIERE</b><br/><u>id_cantiere</u><br/>nome_cantiere<br/>is_active (bool)"]
-    RAPPORTINO{"<b>RAPPORTINO</b><br/><u>id_operaio</u>, <u>data (date)</u>, <u>id_cantiere</u><br/>n_ore<br/>numero_ddt (opt)<br/>extra_ddt (opt)"}
+    RAPPORTINO{"<b>RAPPORTINO</b><br/><u>id_rapportino</u><br/>id_cantiere, id_operaio, data (UNIQUE)<br/>n_ore, numero_ddt, extra_ddt<br/>created_at, created_by<br/>updated_at, updated_by<br/>is_confermato, confermato_da, confermato_il"}
+    AUDIT["<b>RAPPORTINO_AUDIT</b><br/><u>id_audit</u><br/>id_rapportino (no FK)<br/>azione, id_utente, eseguito_il<br/>dettagli (JSON)"]
     OPERAIO["<b>OPERAIO</b><br/><u>id_utente</u><br/>ruolo = 'operaio'"]
     UTENTE{"<b>UTENTE</b><br/><u>id_utente</u><br/>nome_utente<br/>username, password<br/>ruolo, is_active"}
     ADMIN["<b>ADMIN / SUPERADMIN</b><br/><u>id_utente</u><br/>ruolo IN ('admin', 'superadmin')"]
 
     CANTIERE ---|"(1,N)"| RAPPORTINO
     RAPPORTINO ---|"(1,N)"| OPERAIO
+    RAPPORTINO -.->|"(1,N) storico"| AUDIT
     OPERAIO ---|"(1,1)"| UTENTE
     UTENTE ---|"(1,1)"| ADMIN
 
     classDef entity fill:#1e293b,stroke:#38bdf8,stroke-width:2px,color:#f8fafc
     classDef rel fill:#0f172a,stroke:#a78bfa,stroke-width:2px,color:#f8fafc
 
-    class CANTIERE,OPERAIO,ADMIN entity
+    class CANTIERE,OPERAIO,ADMIN,AUDIT entity
     class RAPPORTINO,UTENTE rel
 ```
 
 ### Dettaglio tabelle e vincoli
 
-Lo schema concettuale è implementato in SQLite con quattro tabelle principali:
+Lo schema concettuale è implementato in SQLite con cinque tabelle principali:
 
 - **`utente`**: contiene le credenziali, i dati anagrafici e il ruolo (`id_utente`, `nome_utente`, `username` univoco, `password`, `ruolo`, `is_active`). La colonna `ruolo` ammette esclusivamente i valori **`operaio`** (default), **`admin`** e **`superadmin`**.
   - Un indice univoco parziale (`idx_utente_single_superadmin`) garantisce che possa esistere al massimo un solo utente con `ruolo = 'superadmin'`.
+  - Trigger dedicati impediscono il cambio di ruolo da `operaio` per utenti con rapportini assegnati (`trg_utente_only_operaio_with_rapportini`) e bloccano cambi di ruolo incompatibili con le azioni già registrate su `rapportino` o `rapportino_audit` (`trg_utente_only_admin_with_admin_actions`).
 - **`cantiere`**: anagrafica dei cantieri (`id_cantiere`, `nome_cantiere`, `is_active`).
-- **`rapportino`**: associa un operaio a un cantiere in una specifica data (`id_cantiere`, `id_operaio`, `data`, `n_ore > 0`, `numero_ddt` e `extra_ddt` opzionali), con chiave primaria composta `(id_operaio, data, id_cantiere)`.
-  - Trigger dedicati garantiscono che un rapportino possa essere assegnato esclusivamente a utenti con `ruolo = 'operaio'` (escludendo `admin` e `superadmin`) e impediscono il cambio di ruolo da `operaio` per utenti con rapportini già assegnati.
+- **`rapportino`**: associa un operaio a un cantiere in una specifica data (`id_rapportino` chiave primaria surrogata con `AUTOINCREMENT`, `id_cantiere`, `id_operaio`, `data`, `n_ore > 0`, `numero_ddt` e `extra_ddt` opzionali), con vincolo `UNIQUE (id_operaio, data, id_cantiere)` e campi di tracciamento (`created_at`, `created_by`, `updated_at`, `updated_by`, `is_confermato`, `confermato_da`, `confermato_il`).
+  - Vincoli `CHECK` garantiscono la coerenza tra `updated_at`/`updated_by` e tra `is_confermato`/`confermato_da`/`confermato_il`.
+  - Trigger dedicati assicurano che `id_operaio` sia sempre un `operaio`, che `created_by` appartenga all'operaio stesso o a un `admin`, che `updated_by` e `confermato_da` appartengano solo a un `admin`, e impediscono modifiche dati o eliminazioni quando `is_confermato = 1` (richiedendo una revoca esplicita della conferma).
+- **`rapportino_audit`**: registro storico append-only delle azioni sui rapportini (`id_audit`, `id_rapportino`, `azione` tra `'creazione'`, `'modifica'`, `'conferma'`, `'revoca_conferma'`, `'eliminazione'`, `id_utente`, `eseguito_il`, `dettagli` validato con `json_valid`).
+  - `id_rapportino` non ha una foreign key verso `rapportino`: in caso di eliminazione fisica di un rapportino non confermato, lo storico (incluso lo snapshot finale in `dettagli`) resta preservato e `AUTOINCREMENT` impedisce il riutilizzo degli ID.
+  - Trigger dedicati validano il ruolo dell'attore (`operaio` solo per la propria `'creazione'`, `admin` per tutte le azioni) e bloccano `UPDATE` e `DELETE` sulla tabella.
 - **`sessions`**: memorizza le sessioni attive (`token_hash` SHA-256, `user_id`, `expires_at`, `last_seen_at`, `created_at`, `user_agent`) con `ON DELETE CASCADE` verso `utente`.
